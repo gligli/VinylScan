@@ -183,6 +183,11 @@ function alglib_NonSmoothBoundedMinimize(Func: Pointer; n: Integer; X, LowBound,
 function alglib_LBFGSMinimize(Func: Pointer; n: Integer; X, Scale: PDouble; Epsilon: Double; M: Integer; Data: Pointer): Double; stdcall; external 'alglib-cpp-vinylscan.dll';
 function alglib_BoxConstrainedMinimize(Func: Pointer; n: Integer; X, LowBound, UpBound, Scale: PDouble; Epsilon: Double; Data: Pointer): Double; stdcall; external 'alglib-cpp-vinylscan.dll';
 
+function GetActiveProcessorCount(GroupNumber: Word): DWORD; stdcall; external 'kernel32.dll';
+
+const
+  ALL_PROCESSOR_GROUPS = High(Word);
+
 procedure SpinEnter(Lock: PSpinLock); assembler;
 label spin_lock;
 asm
@@ -208,11 +213,8 @@ asm
 end;
 
 function NumberOfProcessors: Integer;
-var
-  SystemInfo: SYSTEM_INFO;
 begin
-  GetSystemInfo(SystemInfo);
-  Result := SystemInfo.dwNumberOfProcessors;
+  Result := GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
 end;
 
 procedure Exchange(var a, b: Integer);
