@@ -9,7 +9,7 @@ uses
   utils, inputscan, profiles, Filter, FilterIIRLPBessel, FilterIIRHPBessel, filter_rbj;
 
 const
-  CGradientLearningRate = 1.0;
+  CGradientLearningRate = 0.2;
   CRadiusLoopbackLowCutoffFreq = 150.0;
   CLowCutoffFreq = 20.0;
 
@@ -72,7 +72,7 @@ type
     procedure SetAudio(ATrackIdx: Integer; const ASample: TPointD);
 
     function GetDecodeGeometry(radius, invRadius, prevInvRadius: Double; decodeMax: Integer; forceGrooveWidth: Boolean): TDecodeGeometry;
-    function DecodeSample_Work(radius, angleSin, angleCos: Double): Double;
+    function DecodeSample_Work(radius, angleSin, angleCos, grooveRadius: Double): Double;
     function DecodeSample_Final(var context: TDecodeContext; radius, invRadius, prevInvRadius, angleSin, angleCos: Double): TPointD;
 
     procedure PrepareDecodeParameters(var AParams: TDecodeParameters; ADecodedTrackLength: Integer; ASilent: Boolean;
@@ -187,16 +187,28 @@ begin
   SetLength(AContext.SinCosLut, 0);
 end;
 
-function TScan2Track.DecodeSample_Work(radius, angleSin, angleCos: Double): Double;
+function TScan2Track.DecodeSample_Work(radius, angleSin, angleCos, grooveRadius: Double): Double;
 var
-  cx, cy, gx, gy: Double;
+  r, rEnd, cx, cy, gx, gy, gxAcc, gyAcc: Double;
 begin
   cx := FInputScan.Center.X;
   cy := FInputScan.Center.Y;
 
-  FInputScan.GetGradientsD(FInputScan.ProcessedImage, radius * angleSin + cy, radius * angleCos + cx, gy, gx);
+  r := radius - grooveRadius * 0.5;
+  rEnd := radius + grooveRadius * 0.5;
+  gxAcc := 0.0;
+  gyAcc := 0.0;
 
-  Result := (gy * angleSin + gx * angleCos) / High(Word);
+  repeat
+    FInputScan.GetGradientsD(FInputScan.ProcessedImage, r * angleSin + cy, r * angleCos + cx, gy, gx);
+
+    gxAcc += gx;
+    gyAcc += gy;
+
+    r += 1.0;
+  until r >= rEnd;
+
+  Result := (gyAcc * angleSin + gxAcc * angleCos) / High(Word);
 end;
 
 function TScan2Track.DecodeSample_Final(var context: TDecodeContext; radius, invRadius, prevInvRadius, angleSin,
@@ -307,7 +319,7 @@ procedure TScan2Track.EvalTrack;
 
 var
   iSample, iLut: Integer;
-  rOuter, sn, cs, instantPct, maxPct, radius, invRadius, invGradient, rawGradient, speed, gy, gx: Double;
+  rOuter, sn, cs, instantPct, maxPct, grooveRadius, radius, invRadius, invGradient, rawGradient, speed, gy, gx: Double;
   validSample: Boolean;
   evalTime: TTime;
   startTick: QWord;
@@ -331,6 +343,8 @@ begin
     prevRadiuses[iLut].Y := NaN;
   end;
 
+  grooveRadius := FProfileRef.RecordingGrooveWidth * 0.5 * FInputScan.DPI;
+
   maxPct := 0.0;
   rOuter := FProfileRef.OuterSize * 0.5 * FInputScan.DPI;
   radius := FInputScan.SetDownRadius;
@@ -344,13 +358,13 @@ begin
     cs := FTrackSinCosLut[iLut].Cos;
     sn := FTrackSinCosLut[iLut].Sin;
 
-    invGradient := DecodeSample_Work(invRadius, sn, cs);
+    invGradient := DecodeSample_Work(invRadius, sn, cs, grooveRadius);
     invRadius -= invGradient * CGradientLearningRate;
 
     if not IsNan(prevRadiuses[iLut].X) then
       invRadius := Max(radius - (prevRadiuses[iLut].X - radius), invRadius);
 
-    rawGradient := DecodeSample_Work(radius, sn, cs);
+    rawGradient := DecodeSample_Work(radius, sn, cs, grooveRadius);
     radius += rawGradient * CGradientLearningRate;
 
     trackSample.X := radius;
