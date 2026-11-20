@@ -216,7 +216,7 @@ end;
 
 procedure TInputScan.FindConcentricGroove_GridSearch;
 const
-  CPointsPerRevolution = 128;
+  CPointsPerRevolution = 256;
   CSkewPrecision = 200.0;
 var
   sinCosLUT: TSinCosDDynArray;
