@@ -743,7 +743,7 @@ end;
 
 procedure TInputScan.FindCenterExtents;
 const
-  CCorneringThres = 3.0;
+  CCorneringThres = 2.0;
 var
   startBuf: TWordDynArray;
 
@@ -973,9 +973,7 @@ begin
 
   // Preserve the original objective normalization.
 
-  denom := Sqr(Double(sideEnd - sideStart + 1))
-         * 4.0
-         * Sqr(Double(High(Word)));
+  denom := Sqr(sideEnd - sideStart + 1) * 4.0 * Sqr(High(Word));
 
   func := DivDef(sumSq, denom, 0.0);
 
