@@ -408,64 +408,42 @@ begin
   end;
 end;
 
-procedure TScanCorrelator.GradientAlign(const arg: TDoubleDynArray;
-  var func: Double; grad: TDoubleDynArray; obj: Pointer);
+procedure TScanCorrelator.GradientAlign(const arg: TDoubleDynArray; var func: Double; grad: TDoubleDynArray; obj: Pointer);
+type
+  TThreadResult = record
+    func, gt, gcx, gcy, gskx, gsky: Double;
+  end;
+  PThreadResult = ^TThreadResult;
+
 var
   coords: PAlignCoords absolute obj;
-  scan: TInputScan;
-  img: TWordDynArray;
+
+  radiusCnt, angleCnt: Integer;
   sinCosLUT: TSinCosDDynArray;
-  angleCnt, radiusCnt, cnt: Integer;
-  pos, iRadius, iAngle, iScan: Integer;
-  t, cx, cy, skx, sky: Double;
-  rBeg, rEnd, ri, r, cs, sn: Double;
-  px, py, imgInt, mseInt: Double;
-  imgGx, imgGy: Double;
-  dpx, dpy: Double;
-  sumSq, sumG0, sumG1, sumG2, sumG3, sumG4: Double;
-  scale, invNorm: Double;
-begin
-  scan := FInputScans[coords^.ScanIdx];
+  scan: TInputScan;
+  rBeg, rEnd, cx, cy, skx, sky, ri: Double;
+  results: array of TThreadResult;
 
-  img := scan.Image;
-  if FAlignOnBlurred then
-    img := scan.ProcessedImage;
 
-  rBeg := FAlignAreaBegin * 0.5 * scan.DPI;
-  rEnd := FAlignAreaEnd * 0.5 * scan.DPI;
-
-  angleCnt := Ceil(rEnd * 2.0 * Pi * FQualitySpeedRatio);
-  radiusCnt := Ceil(FAlignAreaWidth * scan.DPI);
-  cnt := radiusCnt * angleCnt;
-
-  ri := 1.0 / angleCnt;
-
-  t := arg[0];
-  cx := arg[1];
-  cy := arg[2];
-  skx := arg[3];
-  sky := arg[4];
-
-  func := 1e6;
-  if Assigned(grad) then
-    FillQWord(grad[0], Length(grad), 0);
-
-  if not scan.InRangePointD(cy - rEnd * sky, cx - rEnd * skx) or
-     not scan.InRangePointD(cy + rEnd * sky, cx + rEnd * skx) then
-    Exit;
-
-  BuildSinCosLUT(angleCnt, sinCosLUT, t);
-
-  sumSq := 0.0;
-  sumG0 := 0.0;
-  sumG1 := 0.0;
-  sumG2 := 0.0;
-  sumG3 := 0.0;
-  sumG4 := 0.0;
-
-  for iRadius := 0 to radiusCnt - 1 do
+  procedure DoSpiral(AIndex: PtrInt; AData: Pointer; AItem: TMultiThreadProcItem);
+  var
+    iAngle, pos: Integer;
+    px, py, r, sn, cs, imgInt, mseInt: Double;
+    scale, imgGx, imgGy: Double;
+    dpx, dpy: Double;
+    pRes: PThreadResult;
+    img: TWordDynArray;
   begin
-    pos := iRadius * angleCnt;
+    if not InRange(AIndex, 0, radiusCnt - 1) then
+      Exit;
+
+    pRes := @results[AIndex];
+
+    img := scan.Image;
+    if FAlignOnBlurred then
+      img := scan.ProcessedImage;
+
+    pos := AIndex * angleCnt;
 
     for iAngle := 0 to angleCnt - 1 do
     begin
@@ -477,11 +455,9 @@ begin
       px := (cs * r + cx) * skx;
       py := (sn * r + cy) * sky;
 
-      imgInt := (scan.GetPointD_Work(img, py, px) -
-        coords^.MeanSD.X) * coords^.MeanSD.Y;
-
+      imgInt := (scan.GetPointD_Work(img, py, px) - coords^.MeanSD.X) * coords^.MeanSD.Y;
       mseInt := coords^.PreparedData[pos] - imgInt;
-      sumSq += Sqr(mseInt);
+      pRes^.func += Sqr(mseInt);
 
       if Assigned(grad) then
       begin
@@ -492,38 +468,80 @@ begin
         // Angle
         dpx := -sn * r * skx;
         dpy :=  cs * r * sky;
-        sumG0 -= scale * (imgGx * dpx + imgGy * dpy);
+        pRes^.gt -= scale * (imgGx * dpx + imgGy * dpy);
 
         // Center X
-        sumG1 -= scale * imgGx * skx;
+        pRes^.gcx -= scale * imgGx * skx;
 
         // Center Y
-        sumG2 -= scale * imgGy * sky;
+        pRes^.gcy -= scale * imgGy * sky;
 
         // Skew X
-        sumG3 -= scale * imgGx * (cs * r + cx);
+        pRes^.gskx -= scale * imgGx * (cs * r + cx);
 
         // Skew Y
-        sumG4 -= scale * imgGy * (sn * r + cy);
+        pRes^.gsky -= scale * imgGy * (sn * r + cy);
       end;
 
       Inc(pos);
     end;
   end;
 
-  func := Sqrt(sumSq / cnt);
+var
+  iRes, iScan, iGrad, cnt: Integer;
+  t, invNorm: Double;
+begin
+  func := 1e6;
+  if Assigned(grad) then
+    FillQWord(grad[0], Length(grad), 0);
+
+  scan := FInputScans[coords^.ScanIdx];
+
+  rBeg := FAlignAreaBegin * 0.5 * scan.DPI;
+  rEnd := FAlignAreaEnd * 0.5 * scan.DPI;
+
+  angleCnt := Ceil(rEnd * 2.0 * Pi * FQualitySpeedRatio);
+  radiusCnt := Ceil(FAlignAreaWidth * scan.DPI);
+
+  ri := 1.0 / angleCnt;
+
+  t := arg[0];
+  cx := arg[1];
+  cy := arg[2];
+  skx := arg[3];
+  sky := arg[4];
+
+  if not scan.InRangePointD(cy - rEnd * sky, cx - rEnd * skx) or
+     not scan.InRangePointD(cy + rEnd * sky, cx + rEnd * skx) then
+    Exit;
+
+  BuildSinCosLUT(angleCnt, sinCosLUT, t);
+
+  SetLength(results, radiusCnt);
+  ProcThreadPool.DoParallelLocalProc(@DoSpiral, 0, radiusCnt - 1);
+
+  cnt := radiusCnt * angleCnt;
+  func := 0.0;
+  for iRes := 0 to high(results) do
+    func += results[iRes].func;
+  func := Sqrt(func / cnt);
 
   if Assigned(grad) then
   begin
     if func > 0.0 then
     begin
-      invNorm := 1.0 / (cnt * func);
+      for iRes := 0 to high(results) do
+      begin
+        grad[0] += results[iRes].gt;
+        grad[1] += results[iRes].gcx;
+        grad[2] += results[iRes].gcy;
+        grad[3] += results[iRes].gskx;
+        grad[4] += results[iRes].gsky;
+      end;
 
-      grad[0] := sumG0 * invNorm;
-      grad[1] := sumG1 * invNorm;
-      grad[2] := sumG2 * invNorm;
-      grad[3] := sumG3 * invNorm;
-      grad[4] := sumG4 * invNorm;
+      invNorm := 1.0 / (cnt * func);
+      for iGrad := 0 to High(grad) do
+        grad[iGrad] *= invNorm;
     end;
   end;
 
