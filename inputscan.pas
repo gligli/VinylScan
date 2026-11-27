@@ -102,7 +102,8 @@ type
     function GetPointD_Work(const Image: TWordDynArray; Y, X: Double): Double; inline;
     function GetPointD_Final(const Image: TWordDynArray; Y, X: Double): Double; inline;
     function GetMeanSD(const Image: TWordDynArray; AStartRadius, AEndRadius, AStartAngle, AEndAngle, ASigma: Double): TPointD;
-    procedure GetGradientsD(const Image: TWordDynArray; Y, X: Double; out GY: Double; out GX: Double);
+    procedure GetGradientsD_Work(const Image: TWordDynArray; Y, X: Double; out GY: Double; out GX: Double);
+    procedure GetGradientsD_Final(const Image: TWordDynArray; Y, X: Double; out GY: Double; out GX: Double);
 
     procedure AddCorrectRef(AngleIdx, ScanIdx: Integer);
     function HasCorrectRef(const AList: TInputScanDynArray; AngleIdx, ScanIdx: Integer): Boolean;
@@ -375,7 +376,7 @@ begin
 
         if Assigned(grad) then
         begin
-          GetGradientsD(FImage, py, px, gimgy, gimgx);
+          GetGradientsD_Work(FImage, py, px, gimgy, gimgx);
 
           gInt := mnsd^.Y * sy;
 
@@ -890,8 +891,8 @@ begin
 
       if wantGrad then
       begin
-        GetGradientsD(FImage, a, l, gyL, gxL);
-        GetGradientsD(FImage, a, h, gyH, gxH);
+        GetGradientsD_Work(FImage, a, l, gyL, gxL);
+        GetGradientsD_Work(FImage, a, h, gyH, gxH);
 
         gcx += 2.0 * mseInt * skx * (gxL - gxH);
         gcy += 2.0 * mseInt * (gyL - gyH);
@@ -911,8 +912,8 @@ begin
 
       if wantGrad then
       begin
-        GetGradientsD(FImage, a, l, gyL, gxL);
-        GetGradientsD(FImage, a, h, gyH, gxH);
+        GetGradientsD_Work(FImage, a, l, gyL, gxL);
+        GetGradientsD_Work(FImage, a, h, gyH, gxH);
 
         gcx += 2.0 * mseInt * skx * (gxL - gxH);
         gcy += 2.0 * mseInt * (gyL - gyH);
@@ -940,8 +941,8 @@ begin
 
       if wantGrad then
       begin
-        GetGradientsD(FImage, l, a, gyL, gxL);
-        GetGradientsD(FImage, h, a, gyH, gxH);
+        GetGradientsD_Work(FImage, l, a, gyL, gxL);
+        GetGradientsD_Work(FImage, h, a, gyH, gxH);
 
         gcx += 2.0 * mseInt * (gxL - gxH);
         gcy += 2.0 * mseInt * sky * (gyL - gyH);
@@ -961,8 +962,8 @@ begin
 
       if wantGrad then
       begin
-        GetGradientsD(FImage, l, a, gyL, gxL);
-        GetGradientsD(FImage, h, a, gyH, gxH);
+        GetGradientsD_Work(FImage, l, a, gyL, gxL);
+        GetGradientsD_Work(FImage, h, a, gyH, gxH);
 
         gcx += 2.0 * mseInt * (gxL - gxH);
         gcy += 2.0 * mseInt * sky * (gyL - gyH);
@@ -1058,7 +1059,7 @@ begin
       cropped := InNormalizedAngle(bt, angles.StartAngle, angles.EndAngle) or
                  InNormalizedAngle(bt, angles.StartAngleMirror, angles.EndAngleMirror);
 
-      GetGradientsD(FImage, py, px, gy, gx);
+      GetGradientsD_Work(FImage, py, px, gy, gx);
 
       acc[cropped] += Sqrt(Sqr(gx) + Sqr(gy));
       Inc(cnt[cropped]);
@@ -1455,7 +1456,7 @@ begin
   //WriteLn(Result.X:16:6, Result.Y:16:6);
 end;
 
-procedure TInputScan.GetGradientsD(const Image: TWordDynArray; Y, X: Double; out GY: Double; out GX: Double);
+procedure TInputScan.GetGradientsD_Work(const Image: TWordDynArray; Y, X: Double; out GY: Double; out GX: Double);
 var
   ix, iy, idx: Integer;
   fx, fy: Double;
@@ -1479,6 +1480,77 @@ begin
 
   GY := (p01 - p00) * (1.0 - fx)
       + (p11 - p10) * fx;
+end;
+
+
+procedure TInputScan.GetGradientsD_Final(const Image: TWordDynArray; Y, X: Double; out GY: Double; out GX: Double);
+var
+  ix, iy, j: Integer;
+  idx: PtrInt;
+  x0, x1, x2, x3: Integer;
+  a1, a2, a3: Double;
+  fx, fy, fx2, fy2, fx3, fy3: Double;
+  rowValue, rowGradX: array[0..3] of Double;
+  b1, b2, b3: Double;
+  w0, w1, w2, w3: Double;
+begin
+  ix := Trunc(X);
+  iy := Trunc(Y);
+
+  fx := X - ix;
+  fy := Y - iy;
+
+  fx2 := fx * fx;
+  fx3 := fx2 * fx;
+
+  fy2 := fy * fy;
+  fy3 := fy2 * fy;
+
+  // The four rows used by herpXY start at iy - 1.
+  idx := PtrInt(iy - 1) * FWidth + ix;
+
+  // Horizontal Hermite interpolation and its derivative.
+  for j := 0 to 3 do
+  begin
+    x0 := Image[idx - 1];
+    x1 := Image[idx];
+    x2 := Image[idx + 1];
+    x3 := Image[idx + 2];
+
+    // Keep exactly the same integer coefficients as herpXY.
+    a3 := 0.5 * (-1 * x0 + 3 * x1 - 3 * x2 + x3);
+    a2 := 0.5 * ( 2 * x0 - 5 * x1 + 4 * x2 - x3);
+    a1 := 0.5 * (-1 * x0 + 0 * x1 + 1 * x2 + 0 * x3);
+
+    rowValue[j] := a3 * fx3 + a2 * fx2 + a1 * fx + x1;
+
+    rowGradX[j] := 3.0 * a3 * fx2 + 2.0 * a2 * fx + a1;
+
+    Inc(idx, FWidth);
+  end;
+
+  // Vertical Hermite interpolation coefficients.
+  b3 := 0.5 * (- rowValue[0] + 3 * rowValue[1] - 3 * rowValue[2] + rowValue[3]);
+
+  b2 := 0.5 * (2 * rowValue[0] - 5 * rowValue[1] + 4 * rowValue[2] - rowValue[3]);
+
+  b1 := 0.5 * (- rowValue[0] + rowValue[2]);
+
+  // Exact vertical derivative.
+  GY := 3.0 * b3 * fy2 + 2.0 * b2 * fy + b1;
+
+  // Derivative of the vertical interpolation with respect
+  // to each of the four horizontal interpolation results.
+  w0 := -0.5 * fy3 + fy2 - 0.5 * fy;
+  w1 :=  1.5 * fy3 - 2.5 * fy2 + 1.0;
+  w2 := -1.5 * fy3 + 2.0 * fy2 + 0.5 * fy;
+  w3 :=  0.5 * fy3 - 0.5 * fy2;
+
+  // Chain rule: propagate horizontal derivatives.
+  GX := w0 * rowGradX[0]
+      + w1 * rowGradX[1]
+      + w2 * rowGradX[2]
+      + w3 * rowGradX[3];
 end;
 
 procedure TInputScan.AddCorrectRef(AngleIdx, ScanIdx: Integer);

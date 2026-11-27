@@ -461,7 +461,7 @@ var
 
       if Assigned(grad) then
       begin
-        scan.GetGradientsD(img, py, px, imgGy, imgGx);
+        scan.GetGradientsD_Work(img, py, px, imgGy, imgGx);
 
         scale := coords^.MeanSD.Y * mseInt;
 
@@ -1074,7 +1074,7 @@ begin
 
       if wantGrad then
       begin
-        scan.GetGradientsD(scan.ProcessedImage, py, px, imgGy, imgGx);
+        scan.GetGradientsD_Work(scan.ProcessedImage, py, px, imgGy, imgGx);
 
         // Derivative with respect to the corrected radius.
         dIdR := imgGx * cs * skx + imgGy * sn * sky;

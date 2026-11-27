@@ -406,14 +406,14 @@ end;
 function herp(y0, y1, y2, y3: Word; alpha: Double): Double;
 var
   alpha2, alpha3: Double;
-  a0, a1, a2, a3: Integer;
+  a0, a1, a2, a3: Double;
 begin
   alpha2 := alpha * alpha;
   alpha3 := alpha2 * alpha;
 
-  a3 := (-1 * y0 + +3 * y1 + -3 * y2 + +1 * y3) shr 1;
-  a2 := (+2 * y0 + -5 * y1 + +4 * y2 + -1 * y3) shr 1;
-  a1 := (-1 * y0 + +0 * y1 + +1 * y2 + +0 * y3) shr 1;
+  a3 := 0.5 * (-1 * y0 + +3 * y1 + -3 * y2 + +1 * y3);
+  a2 := 0.5 * (+2 * y0 + -5 * y1 + +4 * y2 + -1 * y3);
+  a1 := 0.5 * (-1 * y0 + +0 * y1 + +1 * y2 + +0 * y3);
   a0 := y1;
 
   Result := a3 * alpha3 + a2 * alpha2 + a1 * alpha + a0;
@@ -422,7 +422,7 @@ end;
 function herpXY(topleftPx: PWORD; stride: UInt64; alphaX, alphaY: Double): Double;
 var
   alphaX2, alphaX3: Double;
-  a0, a1, a2, a3: Integer;
+  a0, a1, a2, a3: Double;
   x0, x1, x2, x3: Word;
   y0, y1, y2, y3: Double;
 begin
@@ -435,9 +435,9 @@ begin
   x1 := topleftPx[0];
   x2 := topleftPx[1];
   x3 := topleftPx[2];
-  a3 := (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3) shr 1;
-  a2 := (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3) shr 1;
-  a1 := (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3) shr 1;
+  a3 := 0.5 * (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3);
+  a2 := 0.5 * (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3);
+  a1 := 0.5 * (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3);
   a0 := x1;
   y0 := a3 * alphaX3 + a2 * alphaX2 + a1 * alphaX + a0;
   Inc(topleftPx, stride);
@@ -446,9 +446,9 @@ begin
   x1 := topleftPx[0];
   x2 := topleftPx[1];
   x3 := topleftPx[2];
-  a3 := (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3) shr 1;
-  a2 := (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3) shr 1;
-  a1 := (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3) shr 1;
+  a3 := 0.5 * (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3);
+  a2 := 0.5 * (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3);
+  a1 := 0.5 * (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3);
   a0 := x1;
   y1 := a3 * alphaX3 + a2 * alphaX2 + a1 * alphaX + a0;
   Inc(topleftPx, stride);
@@ -457,9 +457,9 @@ begin
   x1 := topleftPx[0];
   x2 := topleftPx[1];
   x3 := topleftPx[2];
-  a3 := (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3) shr 1;
-  a2 := (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3) shr 1;
-  a1 := (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3) shr 1;
+  a3 := 0.5 * (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3);
+  a2 := 0.5 * (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3);
+  a1 := 0.5 * (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3);
   a0 := x1;
   y2 := a3 * alphaX3 + a2 * alphaX2 + a1 * alphaX + a0;
   Inc(topleftPx, stride);
@@ -468,9 +468,9 @@ begin
   x1 := topleftPx[0];
   x2 := topleftPx[1];
   x3 := topleftPx[2];
-  a3 := (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3) shr 1;
-  a2 := (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3) shr 1;
-  a1 := (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3) shr 1;
+  a3 := 0.5 * (-1 * x0 + +3 * x1 + -3 * x2 + +1 * x3);
+  a2 := 0.5 * (+2 * x0 + -5 * x1 + +4 * x2 + -1 * x3);
+  a1 := 0.5 * (-1 * x0 + +0 * x1 + +1 * x2 + +0 * x3);
   a0 := x1;
   y3 := a3 * alphaX3 + a2 * alphaX2 + a1 * alphaX + a0;
 
