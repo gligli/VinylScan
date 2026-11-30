@@ -170,7 +170,7 @@ begin
   FAlignAreaEnd := FProfileRef.MinConcentricGroove;
   FAlignAreaWidth := (FAlignAreaEnd - FAlignAreaBegin) * 0.5;
   FCorrectAreaBegin := FProfileRef.MinConcentricGroove;
-  FCorrectAreaEnd := FProfileRef.OuterSize;
+  FCorrectAreaEnd := FProfileRef.StylusSetDown;
   FCorrectAreaWidth := (FCorrectAreaEnd - FCorrectAreaBegin) * 0.5;
 
   FFixCISScanners := False;
@@ -398,7 +398,7 @@ begin
     end
     else
     begin
-      Result[iRadiusAngle] := 1e-6;
+      Result[iRadiusAngle] := 1e6;
     end;
 
     Inc(pos);
@@ -595,9 +595,7 @@ var
 
     FAlignStates[AIndex] := 'Work';
     X := [scan.RelativeAngle, scan.Center.X, scan.Center.Y, scan.Skew.X, scan.Skew.Y];
-    BFGSScaledMinimize(@GradientAlign, X,
-      [DegToRad(1.0), 0.02 * scan.DPI, 0.02 * scan.DPI, 0.001, 0.001],
-      1e-6, @coords);
+    BFGSScaledMinimize(@GradientAlign, X, [DegToRad(1.0), 1.0, 1.0, 1e-3, 1e-3], 1e-8, @coords);
 
     FAlignStates[AIndex] := 'Done';
     obj := NaN;
@@ -1002,27 +1000,20 @@ procedure TScanCorrelator.GradientCorrect(const arg: TDoubleDynArray;
 var
   coords: PCorrectCoords absolute obj;
   scan: TInputScan;
+  skew: TCorrectSkew;
   cnt, pos, iRadius, iAngle: Integer;
   r, rBeg, rEnd: Double;
   rsk, skx, sky, sn, cs: Double;
   cx, cy, px, py: Double;
   imgInt, residual: Double;
   imgGx, imgGy, dIdR: Double;
-  sumSq, sumG0, sumG1: Double;
+  mseInt, gCst, gMul: Double;
   rmse, invNorm: Double;
-  wantGrad: Boolean;
 begin
   func := 1e6;
 
-  Assert((Length(grad) = 0) or (Length(grad) = 2));
-
-  wantGrad := Length(grad) = 2;
-
-  if wantGrad then
-  begin
-    grad[0] := 0.0;
-    grad[1] := 0.0;
-  end;
+  if Assigned(grad) then
+    FillQWord(grad[0], Length(grad), 0);
 
   scan := FInputScans[coords^.ScanIdx];
 
@@ -1034,24 +1025,23 @@ begin
   rBeg := FCorrectAreaBegin * 0.5 * scan.DPI;
   rEnd := FCorrectAreaEnd * 0.5 * scan.DPI;
 
-  // Preserve the original objective's validity constraints.
-  rsk := rBeg + arg[0] + arg[1] * rBeg;
-  if not InRange(rsk, rBeg * CScannerTolLo,
-    rBeg * CScannerTolHi) then
+  skew := ArgToSkew(arg);
+
+  rsk := SkewRadius(rBeg, skew);
+  if not InRange(rsk, rBeg * CScannerTolLo, rBeg * CScannerTolHi) then
     Exit;
 
-  rsk := rEnd + arg[0] + arg[1] * rEnd;
-  if not InRange(rsk, rEnd * CScannerTolLo,
-    rEnd * CScannerTolHi) then
+  rsk := SkewRadius(rEnd, skew);
+  if not InRange(rsk, rEnd * CScannerTolLo, rEnd * CScannerTolHi) then
     Exit;
 
   cnt := coords^.AngleCnt * coords^.RadiusCnt;
   if cnt <= 0 then
     Exit;
 
-  sumSq := 0.0;
-  sumG0 := 0.0;
-  sumG1 := 0.0;
+  mseInt := 0.0;
+  gCst := 0.0;
+  gMul := 0.0;
   pos := 0;
 
   for iAngle := 0 to coords^.AngleCnt - 1 do
@@ -1062,7 +1052,7 @@ begin
     for iRadius := 0 to coords^.RadiusCnt - 1 do
     begin
       r := rBeg + iRadius;
-      rsk := r + arg[0] + arg[1] * r;
+      rsk := SkewRadius(r, skew);
 
       px := (cs * rsk + cx) * skx;
       py := (sn * rsk + cy) * sky;
@@ -1070,20 +1060,20 @@ begin
       imgInt := scan.GetPointD_Work(scan.ProcessedImage, py, px);
 
       residual := coords^.PreparedDataD[pos] - imgInt;
-      sumSq += Sqr(residual);
+      mseInt += Sqr(residual);
 
-      if wantGrad then
+      if Assigned(grad) then
       begin
         scan.GetGradientsD_Work(scan.ProcessedImage, py, px, imgGy, imgGx);
 
         // Derivative with respect to the corrected radius.
         dIdR := imgGx * cs * skx + imgGy * sn * sky;
 
-        // arg[0] = ConstSkew
-        sumG0 -= residual * dIdR;
+        // ConstSkew
+        gCst -= residual * dIdR;
 
-        // arg[1] = MulSkew
-        sumG1 -= residual * r * dIdR;
+        // MulSkew
+        gMul -= residual * r * dIdR;
       end;
 
       Inc(pos);
@@ -1092,15 +1082,15 @@ begin
 
   Assert(pos = cnt);
 
-  rmse := Sqrt(sumSq / cnt);
+  rmse := Sqrt(mseInt / cnt);
   func := rmse / High(Word);
 
-  if wantGrad and (func > 0.0) then
+  if Assigned(grad) and (func > 0.0) then
   begin
     invNorm := 1.0 / (cnt * High(Word) * rmse);
 
-    grad[0] := sumG0 * invNorm;
-    grad[1] := sumG1 * invNorm;
+    grad[0] := gCst * invNorm;
+    grad[1] := gMul * invNorm;
   end;
 end;
 
@@ -1197,9 +1187,7 @@ var
 
         // finish with Gradient minimization
 
-        loss := BFGSScaledMinimize(@GradientCorrect, coords^.X,
-          [CConstExtents / CConstHalfCount * scan.DPI, CMulExtents / CMulHalfCount],
-          0.0, coords);
+        loss := BFGSScaledMinimize(@GradientCorrect, coords^.X, [1.0, 1e-3], 1e-8, coords);
       finally
         FreeCorrect(coords^);
       end;
