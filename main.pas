@@ -25,6 +25,7 @@ type
     bvGlob: TBevel;
     cbProfile: TComboBox;
     cbQSRatio: TComboBox;
+    chkBlended: TCheckBox;
     chkDenoise: TCheckBox;
     chkFixCIS: TCheckBox;
     chkDefaultDPI: TCheckBox;
@@ -42,7 +43,6 @@ type
     llGamma: TLabel;
     llQSRatio: TLabel;
     llDPI: TLabel;
-    llBlend: TLabel;
     llSR: TLabel;
     llPrec: TLabel;
     mmInputPNGs: TMemo;
@@ -53,7 +53,6 @@ type
     sdOutPNG: TSaveDialog;
     sdOutWAV: TSaveDialog;
     sePrec: TSpinEdit;
-    seBlend: TSpinEdit;
     procedure btCancelClick(Sender: TObject);
     procedure btOutPNGClick(Sender: TObject);
     procedure btInPNGClick(Sender: TObject);
@@ -189,7 +188,7 @@ begin
     sc.AlignPass := chkAnalyze.Checked;
     sc.AlignOnBlurred := chkAlignBlur.Checked;
     sc.CorrectPass := chkCorrect.Checked;
-    sc.RebuildBlendCount := seBlend.Value;
+    sc.RebuildBlended := chkBlended.Checked;
     sc.RebuildScaled := not chkDefaultDPI.Checked;
     sc.QualitySpeedRatio := StrToFloatDef(cbQSRatio.Text, 1.0, InvariantFormatSettings);
 
@@ -311,7 +310,7 @@ begin
     try
       scm.OutputPNGFileName := fn;
       scm.CorrectPass := True;
-      scm.RebuildBlendCount := MaxInt;
+      scm.RebuildBlended := True;
 
       scm.LoadScans;
       scm.Process;
@@ -355,7 +354,7 @@ begin
     chkAnalyze.Checked := sc.AlignPass;
     chkAlignBlur.Checked := sc.AlignOnBlurred;
     chkCorrect.Checked := sc.CorrectPass;
-    seBlend.Value := sc.RebuildBlendCount;
+    chkBlended.Checked := sc.RebuildBlended;
     chkDefaultDPI.Checked := not sc.RebuildScaled;
     cbQSRatio.Text := FormatFloat('0.0', sc.QualitySpeedRatio, InvariantFormatSettings);
     cbDPI.Text := IntToStr(sc.OutputDPI);

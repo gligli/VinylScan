@@ -55,7 +55,7 @@ type
     FCorrectPass: Boolean;
     FAlignOnBlurred: Boolean;
     FRebuildScaled: Boolean;
-    FRebuildBlendCount: Integer;
+    FRebuildBlended: Boolean;
     FQualitySpeedRatio: Double;
     FOutputPNGFileName: String;
     FOutputGamma: Double;
@@ -114,7 +114,7 @@ type
     property AlignPass: Boolean read FAlignPass write FAlignPass;
     property CorrectPass: Boolean read FCorrectPass write FCorrectPass;
     property AlignOnBlurred: Boolean read FAlignOnBlurred write FAlignOnBlurred;
-    property RebuildBlendCount: Integer read FRebuildBlendCount write FRebuildBlendCount;
+    property RebuildBlended: Boolean read FRebuildBlended write FRebuildBlended;
     property RebuildScaled: Boolean read FRebuildScaled write FRebuildScaled;
     property QualitySpeedRatio: Double read FQualitySpeedRatio write FQualitySpeedRatio;
 
@@ -177,7 +177,7 @@ begin
   FAlignPass := True;
   FCorrectPass := True;
   FRebuildScaled := True;
-  FRebuildBlendCount := 32;
+  FRebuildBlended := True;
   FQualitySpeedRatio := 1.0;
 
   FFixCISScanners := True;
@@ -1348,9 +1348,8 @@ var
 
   procedure DoY(AIndex: PtrInt; AData: Pointer; AItem: TMultiThreadProcItem);
   var
-    iScan, ox, yx, bestScan: Integer;
-    iMirror: Boolean;
-    r, rSkew, sn, cs, px, py, sample, bt, ct, d2d, cropCenterAngle, bestAngle, angleDiff: Double;
+    iScan, ox, yx, bestScan, cnt: Integer;
+    r, rSkew, sn, cs, px, py, sample, bt, ct, d2d, cropCenterAngle, bestAngle, angleDiff, acc: Double;
     scan: TInputScan;
   begin
     yx := AIndex * FOutputWidth;
@@ -1363,41 +1362,76 @@ var
       begin
         bt := ArcTan2(AIndex - center, ox - center);
 
-        bestScan := -1;
-        bestAngle := -Infinity;
-        for iScan := 0 to High(FInputScans) do
+        if FRebuildBlended then
         begin
-          scan := FInputScans[iScan];
+          cnt := 0;
+          acc := 0;
+          for iScan := 0 to High(FInputScans) do
+          begin
+            scan := FInputScans[iScan];
 
+            d2d := scan.DPI / FOutputDPI;
+
+            rSkew := InterpolateSkew(bt, r * d2d, iScan);
+
+            ct := NormalizeAngle(bt + scan.RelativeAngle);
+
+            SinCos(ct, sn, cs);
+            px := (cs * rSkew + scan.Center.X) * scan.Skew.X;
+            py := (sn * rSkew + scan.Center.Y) * scan.Skew.Y;
+
+            if scan.InRangePointD(py, px) and
+                (not InNormalizedAngle(ct, scan.CropAngles.StartAngle, scan.CropAngles.EndAngle) and
+                 not InNormalizedAngle(ct, scan.CropAngles.StartAngleMirror, scan.CropAngles.EndAngleMirror) or
+                 (r < rLim)) then
+            begin
+              sample := scan.GetPointD_Final(scan.Image, py, px);
+
+              acc += sample;
+              Inc(cnt);
+            end;
+          end;
+
+          sample := DivDef(acc, cnt, High(Word));
+        end
+        else
+        begin
+          bestScan := -1;
+          bestAngle := -Infinity;
+          for iScan := 0 to High(FInputScans) do
+          begin
+            scan := FInputScans[iScan];
+
+            ct := NormalizeAngle(bt + scan.RelativeAngle);
+
+            if Abs(NormalizeAngle(ct - scan.CropAngles.CenterAngleMirror)) < Abs(NormalizeAngle(ct - scan.CropAngles.CenterAngle)) then
+              cropCenterAngle := scan.CropAngles.CenterAngleMirror
+            else
+              cropCenterAngle := scan.CropAngles.CenterAngle;
+
+            angleDiff := Abs(NormalizeAngle(ct - cropCenterAngle));
+
+            if angleDiff > bestAngle then
+            begin
+              bestAngle := angleDiff;
+              bestScan := iScan;
+            end;
+          end;
+
+          scan := FInputScans[bestScan];
+
+          d2d := scan.DPI / FOutputDPI;
+          rSkew := InterpolateSkew(bt, r * d2d, bestScan);
           ct := NormalizeAngle(bt + scan.RelativeAngle);
 
-          if Abs(NormalizeAngle(ct - scan.CropAngles.CenterAngleMirror)) < Abs(NormalizeAngle(ct - scan.CropAngles.CenterAngle)) then
-            cropCenterAngle := scan.CropAngles.CenterAngleMirror
-          else
-            cropCenterAngle := scan.CropAngles.CenterAngle;
+          SinCos(ct, sn, cs);
+          px := (cs * rSkew + scan.Center.X) * scan.Skew.X;
+          py := (sn * rSkew + scan.Center.Y) * scan.Skew.Y;
 
-          angleDiff := Abs(NormalizeAngle(ct - cropCenterAngle));
-
-          if angleDiff > bestAngle then
-          begin
-            bestAngle := angleDiff;
-            bestScan := iScan;
-          end;
+          sample := High(Word);
+          if scan.InRangePointD(py, px) then
+            sample := scan.GetPointD_Final(scan.Image, py, px);
         end;
-
-        scan := FInputScans[bestScan];
-
-        d2d := scan.DPI / FOutputDPI;
-        rSkew := InterpolateSkew(bt, r * d2d, bestScan);
-        ct := NormalizeAngle(bt + scan.RelativeAngle);
-
-        SinCos(ct, sn, cs);
-        px := (cs * rSkew + scan.Center.X) * scan.Skew.X;
-        py := (sn * rSkew + scan.Center.Y) * scan.Skew.Y;
-
-        sample := High(Word);
-        if scan.InRangePointD(py, px) then
-          sample := scan.GetPointD_Final(scan.Image, py, px);
 
         if r >= rLim then
           FOutputImage[yx + ox] := EnsureRange(Round(sample), 0, High(Word))
