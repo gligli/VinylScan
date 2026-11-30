@@ -74,11 +74,9 @@ type
     function MakeRadiusOffsets(ARadius: Integer): TIntegerDynArray;
 
     procedure GradientConcentricGroove(const arg: TDoubleDynArray; var func: Double; grad: TDoubleDynArray; obj: Pointer);
-    procedure GradientCenterAndSkew(const arg: TDoubleDynArray; var func: Double; grad: TDoubleDynArray; obj: Pointer);
     function NelderMeadCrop(const arg: TVector; obj: Pointer): TScalar;
 
     procedure FindCenterExtents;
-    procedure FindCenterAndSkew_Halves;
     procedure FindConcentricGroove_GridSearch;
     procedure FindConcentricGroove_Gradient;
     procedure FindGrooveStart;
@@ -220,7 +218,7 @@ end;
 procedure TInputScan.FindConcentricGroove_GridSearch;
 const
   CPointsPerRevolution = 256;
-  CSkewPrecision = 200.0;
+  CSkewPrecision = 1000.0;
 var
   sinCosLUT: TSinCosDDynArray;
   mnSkew, mxSkew, mnRadius, mxRadius: Integer;
@@ -424,7 +422,7 @@ begin
           [FCenterExtents.Left, FCenterExtents.Top, mnRadius, CScannerTolLo],
           [FCenterExtents.Right, FCenterExtents.Bottom, mxRadius, CScannerTolHi],
           [1.0, 1.0, 1.0, 1e-3],
-          1e-6, @meanSD);
+          1e-8, @meanSD);
 
   FCenter.X := X[0];
   FCenter.Y := X[1];
@@ -712,7 +710,6 @@ begin
   if AFindConcentricGroove then
   begin
     FindConcentricGroove_GridSearch;
-    FindCenterAndSkew_Halves;
     FindConcentricGroove_Gradient;
   end;
   FindGrooveStart;
@@ -843,173 +840,6 @@ begin
 
   FCenter.X := lerp(FCenterExtents.Left, FCenterExtents.Right, 0.5);
   FCenter.Y := lerp(FCenterExtents.Top, FCenterExtents.Bottom, 0.5);
-end;
-
-procedure TInputScan.GradientCenterAndSkew(const arg: TDoubleDynArray; var func: Double; grad: TDoubleDynArray; obj: Pointer);
-var
-  iSide, iAdj, i: Integer;
-  sideStart, sideEnd: Integer;
-  cx, cy, skx, sky, l, h, a: Double;
-  il, ih, mseInt: Double;
-  gxL, gyL, gxH, gyH: Double;
-  sumSq, denom: Double;
-  gcx, gcy, gskx, gsky: Double;
-  wantGrad: Boolean;
-begin
-  cx := arg[0];
-  cy := arg[1];
-  skx := arg[2];
-  sky := arg[3];
-
-  wantGrad := Length(grad) >= 4;
-
-  gcx := 0.0;
-  gcy := 0.0;
-  gskx := 0.0;
-  gsky := 0.0;
-  sumSq := 0.0;
-
-  sideStart := Floor(FProfileRef.LabelOuterSize * 0.5 * FDPI);
-  sideEnd := Floor(FProfileRef.FirstMusicGroove * 0.5 * FDPI);
-
-  // X symmetry
-
-  for iSide := sideStart to sideEnd do
-  begin
-    l := (cx - iSide) * skx;
-    h := (cx + iSide) * skx;
-
-    for iAdj := sideStart to sideEnd do
-    begin
-      a := cy - iAdj;
-
-      il := GetPointD_Work(FImage, a, l);
-      ih := GetPointD_Work(FImage, a, h);
-
-      mseInt := il - ih;
-      sumSq += mseInt * mseInt;
-
-      if wantGrad then
-      begin
-        GetGradientsD_Work(FImage, a, l, gyL, gxL);
-        GetGradientsD_Work(FImage, a, h, gyH, gxH);
-
-        gcx += 2.0 * mseInt * skx * (gxL - gxH);
-        gcy += 2.0 * mseInt * (gyL - gyH);
-        gskx += 2.0 * mseInt * (gxL * (cx - iSide) - gxH * (cx + iSide));
-      end;
-    end;
-
-    for iAdj := sideStart to sideEnd do
-    begin
-      a := cy + iAdj;
-
-      il := GetPointD_Work(FImage, a, l);
-      ih := GetPointD_Work(FImage, a, h);
-
-      mseInt := il - ih;
-      sumSq += mseInt * mseInt;
-
-      if wantGrad then
-      begin
-        GetGradientsD_Work(FImage, a, l, gyL, gxL);
-        GetGradientsD_Work(FImage, a, h, gyH, gxH);
-
-        gcx += 2.0 * mseInt * skx * (gxL - gxH);
-        gcy += 2.0 * mseInt * (gyL - gyH);
-        gskx += 2.0 * mseInt * (gxL * (cx - iSide) - gxH * (cx + iSide));
-      end;
-    end;
-  end;
-
-  // Y symmetry
-
-  for iSide := sideStart to sideEnd do
-  begin
-    l := (cy - iSide) * sky;
-    h := (cy + iSide) * sky;
-
-    for iAdj := sideStart to sideEnd do
-    begin
-      a := cx - iAdj;
-
-      il := GetPointD_Work(FImage, l, a);
-      ih := GetPointD_Work(FImage, h, a);
-
-      mseInt := il - ih;
-      sumSq += mseInt * mseInt;
-
-      if wantGrad then
-      begin
-        GetGradientsD_Work(FImage, l, a, gyL, gxL);
-        GetGradientsD_Work(FImage, h, a, gyH, gxH);
-
-        gcx += 2.0 * mseInt * (gxL - gxH);
-        gcy += 2.0 * mseInt * sky * (gyL - gyH);
-        gsky += 2.0 * mseInt * (gyL * (cy - iSide) - gyH * (cy + iSide));
-      end;
-    end;
-
-    for iAdj := sideStart to sideEnd do
-    begin
-      a := cx + iAdj;
-
-      il := GetPointD_Work(FImage, l, a);
-      ih := GetPointD_Work(FImage, h, a);
-
-      mseInt := il - ih;
-      sumSq += mseInt * mseInt;
-
-      if wantGrad then
-      begin
-        GetGradientsD_Work(FImage, l, a, gyL, gxL);
-        GetGradientsD_Work(FImage, h, a, gyH, gxH);
-
-        gcx += 2.0 * mseInt * (gxL - gxH);
-        gcy += 2.0 * mseInt * sky * (gyL - gyH);
-        gsky += 2.0 * mseInt * (gyL * (cy - iSide) - gyH * (cy + iSide));
-      end;
-    end;
-  end;
-
-  // Preserve the original objective normalization.
-
-  denom := Sqr(sideEnd - sideStart + 1) * 4.0 * Sqr(High(Word));
-
-  func := DivDef(sumSq, denom, 0.0);
-
-  if wantGrad then
-  begin
-    FillQWord(grad[0], Length(grad), 0);
-
-    if denom <> 0.0 then
-    begin
-      grad[0] := gcx / denom;
-      grad[1] := gcy / denom;
-      grad[2] := gskx / denom;
-      grad[3] := gsky / denom;
-    end;
-  end;
-end;
-
-procedure TInputScan.FindCenterAndSkew_Halves;
-var
-  X: TDoubleDynArray;
-  obj: Double;
-begin
-  X := [FCenter.X, FCenter.Y, FSkew.X, FSkew.Y];
-
-  obj := BoxConstrainedScaledMinimize(@GradientCenterAndSkew, X,
-          [FCenterExtents.Left, FCenterExtents.Top, CScannerTolLo, CScannerTolLo],
-          [FCenterExtents.Right, FCenterExtents.Bottom, CScannerTolHi, CScannerTolHi],
-          [1.0, 1.0, 1e-3, 1e-3],
-          1e-6, nil);
-
-  FCenter.X := X[0];
-  FCenter.Y := X[1];
-  FSkew.X := X[2];
-  FSkew.Y := X[3];
-  FCenterQuality := -obj;
 end;
 
 function TInputScan.NelderMeadCrop(const arg: TVector; obj: Pointer): TScalar;
