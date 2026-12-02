@@ -595,7 +595,7 @@ var
 
     FAlignStates[AIndex] := 'Work';
     X := [scan.RelativeAngle, scan.Center.X, scan.Center.Y, scan.Skew.X, scan.Skew.Y];
-    BFGSScaledMinimize(@GradientAlign, X, [DegToRad(1.0), 1.0, 1.0, 1e-3, 1e-3], 1e-8, @coords);
+    BFGSScaledMinimize(@GradientAlign, X, [1.0, 1.0, 1.0, 1e-3, 1e-3], 1e-8, @coords);
 
     FAlignStates[AIndex] := 'Done';
     obj := NaN;
