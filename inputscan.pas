@@ -202,7 +202,7 @@ end;
 
 function TInputScan.MakeCropAngles(const arg: TDoubleDynArray): TCropAngles;
 const
-  CQuarterCrop = 60.0;
+  CQuarterCrop = 45.0;
 var
   qsz: Double;
 begin
