@@ -96,9 +96,9 @@ function MathErr : Integer;
 function MathErrMessage:string;
 
 implementation
-var
-  gErrCode  : Integer = 0;
-  gEMessage  : string = '';
+threadvar
+  gErrCode  : Integer;
+  gEMessage  : string;
 
 procedure SetErrCode(ErrCode : Integer; EMessage:string = '');
 begin
