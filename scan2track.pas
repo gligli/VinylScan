@@ -12,8 +12,7 @@ const
   CGradientDecodePasses = 100;
   CGradientEvalLearningRate = 0.3;
   CGradientDecodeLearningRate = 0.3;
-  CRadiusLoopbackLowCutoffFreq = 150.0;
-  CLowCutoffFreq = 20.0;
+  CLowCutoffFreq = 30.0;
 
   CTimeFormat = 'nn:ss.zzz';
   CWavPrecision = 16;
@@ -64,12 +63,6 @@ type
     FTrack: TPointDDynArray;
     FAudio: TDoubleDynArray;
 
-    FRiaaFilters: array[0..2, Boolean{stereo right?}] of TRbjEqFilter;
-
-    procedure InitRiaa;
-    procedure FreeRiaa;
-    function FilterRiaa(ASample: TPointD): TPointD;
-
     function GetAudioSampleCount: Integer;
     function GetAudio(ATrackIdx: Integer): TPointD;
     procedure SetAudio(ATrackIdx: Integer; const ASample: TPointD);
@@ -77,12 +70,11 @@ type
     function GetDecodeGeometry(radius, invRadius, prevInvRadius: Double; decodeMax: Integer; forceGrooveWidth: Boolean): TDecodeGeometry;
     procedure PrepareDecodeParameters(var AParams: TDecodeParameters; ADecodedTrackLength: Integer; ASilent: Boolean;
       ADecoderPrecision: Integer);
-    procedure InitDecodeContext(var AContext: TDecodeContext; ADecodeMax: Integer);
-    procedure FreeDecodeContext(var AContext: TDecodeContext);
     procedure DoDecodeBlock(AIndex: PtrInt; AData: Pointer; AItem: TMultiThreadProcItem);
 
-    procedure GradientDecode(var radius: Double; gradientPasses: Integer; learningRate, angleSin, angleCos, grooveRadius: Double; decodeMax: Integer);
-    function DecodeSample(var context: TDecodeContext; radius, invRadius, prevInvRadius, angleSin, angleCos: Double): TPointD;
+    procedure GradientDecode(var radius: Double; gradientPasses: Integer; learningRate, angleSin, angleCos: Double;
+      useLRCurve: Boolean);
+    function DecodeSample(radius, invRadius, prevInvRadius, angleSin, angleCos: Double): TPointD;
 
     procedure EvalTrack;
     procedure DecodeAudio;
@@ -126,82 +118,27 @@ begin
 
   FInputScan := TInputScan.Create(AProfileRef, 1.0, ADefaultDPI, False);
   FInputScan.ImageFileName := AScanFileName;
-
-  InitRiaa;
 end;
 
 destructor TScan2Track.Destroy;
 begin
-  FreeRiaa;
   FInputScan.Free;
 
   inherited Destroy;
 end;
 
-procedure TScan2Track.InitRiaa;
+procedure TScan2Track.GradientDecode(var radius: Double; gradientPasses: Integer; learningRate, angleSin, angleCos: Double; useLRCurve: Boolean);
 var
-  iFilter: Integer;
-  stereoRight: Boolean;
-begin
-  for stereoRight := False to True do
-  begin
-    for iFilter := Low(FRiaaFilters) to High(FRiaaFilters) do
-      FRiaaFilters[iFilter, stereoRight] := TRbjEqFilter.create(FSampleRate, 0);
-
-    // coeffs from https://www.diyaudio.com/community/threads/phono-preamp-riaa-eq-using-iir-digital-filters.353387/post-7059733
-    FRiaaFilters[0, stereoRight].CalcFilterCoeffs(kLowPass, 50.0, 0.5, 0.0, False);
-    FRiaaFilters[1, stereoRight].CalcFilterCoeffs(kHighShelf, 1031.632, 0.467, 12.570, False);
-    FRiaaFilters[2, stereoRight].CalcFilterCoeffs(kPeaking, 24369.418, 0.817, 1.645, False);
-  end;
-end;
-
-procedure TScan2Track.FreeRiaa;
-var
-  iFilter: Integer;
-  stereoRight: Boolean;
-begin
-  for iFilter := Low(FRiaaFilters) to High(FRiaaFilters) do
-    for stereoRight := False to True do
-      FRiaaFilters[iFilter, stereoRight].Free;
-end;
-
-function TScan2Track.FilterRiaa(ASample: TPointD): TPointD;
-var
-  iFilter: Integer;
-begin
-  Result := ASample;
-
-  for iFilter := Low(FRiaaFilters) to High(FRiaaFilters) do
-  begin
-    Result.X := ASample.X - FRiaaFilters[iFilter, False].Process(Result.X);
-    Result.Y := ASample.Y - FRiaaFilters[iFilter, True].Process(Result.Y);
-  end;
-end;
-
-procedure TScan2Track.InitDecodeContext(var AContext: TDecodeContext; ADecodeMax: Integer);
-begin
-  AContext.DecodeMax := ADecodeMax;
-  SetLength(AContext.DecodeBuf, Sqr((AContext.DecodeMax shl 1) + 1));
-  BuildSinCosLUT(AContext.DecodeMax, AContext.SinCosLut, FRadiansPerRevolutionPoint * 0.5, FRadiansPerRevolutionPoint);
-end;
-
-procedure TScan2Track.FreeDecodeContext(var AContext: TDecodeContext);
-begin
-  SetLength(AContext.DecodeBuf, 0);
-  SetLength(AContext.SinCosLut, 0);
-end;
-
-procedure TScan2Track.GradientDecode(var radius: Double; gradientPasses: Integer; learningRate, angleSin, angleCos,
-  grooveRadius: Double; decodeMax: Integer);
-var
-  iPass, iSmp: Integer;
-  px, py, cx, cy, gx, gy, gxAcc, gyAcc: Double;
+  iPass, iSmp, decodeMax: Integer;
+  px, py, cx, cy, gx, gy, gxAcc, gyAcc, pxExtents: Double;
   r, cvt: Double;
 begin
   cx := FInputScan.Center.X;
   cy := FInputScan.Center.Y;
 
-  cvt := grooveRadius * 0.5 / decodeMax;
+  decodeMax := 1 shl FDecoderPrecision;
+  pxExtents := FProfileRef.RecordingGrooveWidth * 0.5 * FInputScan.DPI;
+  cvt := pxExtents / decodeMax;
 
   for iPass := 1 to gradientPasses do
   begin
@@ -223,15 +160,14 @@ begin
     gxAcc /= (decodeMax shl 1) * High(Word);
     gyAcc /= (decodeMax shl 1) * High(Word);
 
-    radius += (gyAcc * angleSin + gxAcc * angleCos) * learningRate * grooveRadius * 0.5;
+    radius += (gyAcc * angleSin + gxAcc * angleCos) * learningRate * pxExtents * IfThen(useLRCurve, Exp(-iPass / gradientPasses * 3.0), 1.0);
   end;
 end;
 
-function TScan2Track.DecodeSample(var context: TDecodeContext; radius, invRadius, prevInvRadius, angleSin,
-  angleCos: Double): TPointD;
+function TScan2Track.DecodeSample(radius, invRadius, prevInvRadius, angleSin, angleCos: Double): TPointD;
 var
-  iSmp: Integer;
-  r, px, py, cx, cy: Double;
+  iSmp, decodeMax: Integer;
+  r, px, py, cx, cy, gx, gy: Double;
   sample, weightAcc, radiusAcc: Double;
   geometry: TDecodeGeometry;
 begin
@@ -241,11 +177,12 @@ begin
   Result.Y := 0.0;
   cx := FInputScan.Center.X;
   cy := FInputScan.Center.Y;
-  geometry := GetDecodeGeometry(radius, invRadius, prevInvRadius, context.DecodeMax, True);
+  decodeMax := 1 shl FDecoderPrecision;
+  geometry := GetDecodeGeometry(radius, invRadius, prevInvRadius, decodeMax, True);
 
   // ensure decoding is not OOB of image
 
-  r := radius + context.DecodeMax * geometry.MinCvt;
+  r := radius + decodeMax * geometry.MinCvt;
   px := angleCos * r + cx;
   py := angleSin * r + cy;
   if not FInputScan.InRangePointD(py, px) then
@@ -253,19 +190,20 @@ begin
 
   // predecode using gradient (mono part)
 
-  GradientDecode(radius, CGradientDecodePasses, CGradientDecodeLearningRate, angleSin, angleCos, geometry.GrooveWidth, context.DecodeMax);
+  GradientDecode(radius, CGradientDecodePasses, CGradientDecodeLearningRate, angleSin, angleCos, True);
 
   // gather raw image samples
 
   weightAcc := 0.0;
   radiusAcc := 0.0;
-  for iSmp := -context.DecodeMax to -1 do
+  for iSmp := -decodeMax to -1 do
   begin
     r := radius + (iSmp + 0.5) * geometry.MinCvt;
     px := angleCos * r + cx;
     py := angleSin * r + cy;
 
-    sample := FInputScan.GetPointD_Final(FInputScan.ProcessedImage, py, px);
+    FInputScan.GetGradientsD_Final(FInputScan.ProcessedImage, py, px, gy, gx);
+    sample :=  Sqrt(Sqr(gx * angleCos) + Sqr(gy * angleSin));
 
     weightAcc += sample;
     radiusAcc += sample * r;
@@ -274,13 +212,14 @@ begin
 
   weightAcc := 0.0;
   radiusAcc := 0.0;
-  for iSmp := 0 to context.DecodeMax - 1 do
+  for iSmp := 0 to decodeMax - 1 do
   begin
     r := radius + (iSmp + 0.5) * geometry.MinCvt;
     px := angleCos * r + cx;
     py := angleSin * r + cy;
 
-    sample := FInputScan.GetPointD_Final(FInputScan.ProcessedImage, py, px);
+    FInputScan.GetGradientsD_Final(FInputScan.ProcessedImage, py, px, gy, gx);
+    sample :=  Sqrt(Sqr(gx * angleCos) + Sqr(gy * angleSin));
 
     weightAcc += sample;
     radiusAcc += sample * r;
@@ -298,8 +237,8 @@ procedure TScan2Track.EvalTrack;
   end;
 
 var
-  iSample, iLut, decodeMax: Integer;
-  rOuter, sn, cs, instantPct, maxPct, grooveRadius, radius, invRadius, speed: Double;
+  iSample, iLut: Integer;
+  rOuter, sn, cs, instantPct, maxPct, radius, invRadius, speed: Double;
   validSample: Boolean;
   evalTime: TTime;
   startTick: QWord;
@@ -323,9 +262,6 @@ begin
     prevRadiuses[iLut].Y := NaN;
   end;
 
-  grooveRadius := FProfileRef.RecordingGrooveWidth * 0.5 * FInputScan.DPI;
-  decodeMax := 1 shl FDecoderPrecision;
-
   maxPct := 0.0;
   rOuter := FProfileRef.OuterSize * 0.5 * FInputScan.DPI;
   radius := FInputScan.SetDownRadius;
@@ -339,12 +275,12 @@ begin
     cs := FTrackSinCosLut[iLut].Cos;
     sn := FTrackSinCosLut[iLut].Sin;
 
-    GradientDecode(invRadius, 1, -CGradientEvalLearningRate, sn, cs, grooveRadius, decodeMax);
+    GradientDecode(invRadius, 1, -CGradientEvalLearningRate, sn, cs, False);
 
     if not IsNan(prevRadiuses[iLut].X) then
       invRadius := Max(radius - (prevRadiuses[iLut].X - radius), invRadius);
 
-    GradientDecode(radius, 1, CGradientEvalLearningRate, sn, cs, grooveRadius, decodeMax);
+    GradientDecode(radius, 1, CGradientEvalLearningRate, sn, cs, False);
 
     trackSample.X := radius;
     trackSample.Y := invRadius;
@@ -497,42 +433,36 @@ var
   iTrack, trackStart, trackEnd: Integer;
   prevInvRadius: Double;
   sample: TPointD;
-  context: TDecodeContext;
   sncs: ^TSinCosD;
 begin
   if not InRange(AIndex, 0, params^.BlockCount - 1) then
     Exit;
 
-  InitDecodeContext(context, params^.DecodeMax);
-  try
-    trackStart := AIndex * params^.BlockSize;
-    trackEnd := Min((AIndex + 1) * params^.BlockSize - 1, params^.DecodedTrackLength - 1);
+  trackStart := AIndex * params^.BlockSize;
+  trackEnd := Min((AIndex + 1) * params^.BlockSize - 1, params^.DecodedTrackLength - 1);
 
-    for iTrack := trackStart to trackEnd do
-    begin
-      sncs := @FTrackSinCosLut[iTrack mod FPointsPerRevolution];
-      prevInvRadius := NaN;
-      if iTrack >= FPointsPerRevolution then
-        prevInvRadius := FTrack[iTrack - FPointsPerRevolution].Y;
-      sample := DecodeSample(context, FTrack[iTrack].X, FTrack[iTrack].Y, prevInvRadius, sncs^.Sin, sncs^.Cos);
-      SetAudio(iTrack, sample);
-    end;
+  for iTrack := trackStart to trackEnd do
+  begin
+    sncs := @FTrackSinCosLut[iTrack mod FPointsPerRevolution];
+    prevInvRadius := NaN;
+    if iTrack >= FPointsPerRevolution then
+      prevInvRadius := FTrack[iTrack - FPointsPerRevolution].Y;
+    sample := DecodeSample(FTrack[iTrack].X, FTrack[iTrack].Y, prevInvRadius, sncs^.Sin, sncs^.Cos);
+    SetAudio(iTrack, sample);
+  end;
 
-    if not params^.Silent then
-    begin
-      SpinEnter(@params^.Lock);
-      try
-        params^.SamplesDone += trackEnd - trackStart + 1;
-        Write(FormatDateTime(CTimeFormat, params^.SamplesDone / (FSampleRate * SecsPerDay)), ' / ',
-              FormatDateTime(CTimeFormat, params^.DecodedTrackLength / (FSampleRate * SecsPerDay)), ',',
-              DivDef(params^.SamplesDone / FSampleRate, (GetTickCount64 - params^.StartTime) * 0.001, 0.0):6:3, 'x',
-              #13);
-      finally
-        SpinLeave(@params^.Lock);
-      end;
+  if not params^.Silent then
+  begin
+    SpinEnter(@params^.Lock);
+    try
+      params^.SamplesDone += trackEnd - trackStart + 1;
+      Write(FormatDateTime(CTimeFormat, params^.SamplesDone / (FSampleRate * SecsPerDay)), ' / ',
+            FormatDateTime(CTimeFormat, params^.DecodedTrackLength / (FSampleRate * SecsPerDay)), ',',
+            DivDef(params^.SamplesDone / FSampleRate, (GetTickCount64 - params^.StartTime) * 0.001, 0.0):6:3, 'x',
+            #13);
+    finally
+      SpinLeave(@params^.Lock);
     end;
-  finally
-    FreeDecodeContext(context);
   end;
 end;
 
@@ -583,8 +513,6 @@ begin
 
       sample.X := FilterAndStuff(fltSampleL, sample.X, iSample);
       sample.Y := FilterAndStuff(fltSampleR, sample.Y, iSample);
-
-      sample := FilterRiaa(sample);
 
       SetAudio(iSample, sample);
     end;
